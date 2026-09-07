@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>预测市场交互式模块 | Prediction Markets</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'], mono: ['JetBrains Mono', 'monospace'] },
+          colors: {
+            bg: '#0a0a0a', surface: '#111111', surfaceLight: '#1a1a1a',
+            cyan: { 400: '#22d3ee', 500: '#06b6d4', 600: '#0891b2' },
+            navy: { 400: '#60a5fa', 500: '#3b82f6', 600: '#2563eb', 700: '#1d4ed8', 800: '#1e3a5f' },
+            amber: { 400: '#fbbf24', 500: '#f59e0b' },
+            rose: { 400: '#fb7185', 500: '#f43f5e' },
+            emerald: { 400: '#34d399', 500: '#10b981' },
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0a0a0a; color: #e5e5e5; font-family: 'Inter', sans-serif; overflow-x: hidden; }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #111; }
+    ::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+
+    @keyframes pulse-ring {
+      0% { transform: scale(0.8); opacity: 0.8; }
+      50% { transform: scale(1.4); opacity: 0; }
+      100% { transform: scale(0.8); opacity: 0; }
+    }
+    @keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      10%, 30%, 50%, 70%, 90% { transform: translateX(-4px); }
+      20%, 40%, 60%, 80% { transform: translateX(4px); }
+    }
+    @keyframes flow-dash { to { stroke-dashoffset: -20; } }
+    @keyframes countdown-bar { from { width: 100%; } to { width: 0%; } }
+    @keyframes fadeInUp {
+      from { opacity: 0; transform: translateY(30px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes ripple {
+      0% { transform: scale(1); opacity: 0.4; }
+      100% { transform: scale(3); opacity: 0; }
+    }
+
+    .animate-float { animation: float 3s ease-in-out infinite; }
+    .animate-shake { animation: shake 0.6s ease-in-out; }
+    .flow-line { stroke-dasharray: 8, 6; animation: flow-dash 0.8s linear infinite; }
+    .flow-line-reverse { stroke-dasharray: 8, 6; animation: flow-dash 0.8s linear infinite reverse; }
+    .fade-in-up { animation: fadeInUp 0.6s ease-out forwards; opacity: 0; }
+
+    .card {
+      background: #111; border: 1px solid #222; border-radius: 16px;
+      transition: all 0.4s ease; position: relative; overflow: hidden;
+    }
+    .card::before {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, transparent, #333, transparent);
+      transition: background 0.4s ease;
+    }
+
+    .node-circle {
+      width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center;
+      justify-content: center; position: relative; transition: all 0.3s ease;
+    }
+    .node-circle:hover { transform: scale(1.1); }
+    .pulse-ring {
+      position: absolute; width: 100%; height: 100%; border-radius: 50%;
+      border: 2px solid currentColor; animation: pulse-ring 2s infinite;
+    }
+
+    .tooltip-formula {
+      position: absolute; z-index: 50; background: #1a1a1a; border: 1px solid #333;
+      border-radius: 12px; padding: 16px; pointer-events: none;
+      opacity: 0; transform: translateY(8px); transition: all 0.3s ease;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.5);
+    }
+    .tooltip-formula.visible { opacity: 1; transform: translateY(0); }
+
+    .comparison-table { border-collapse: separate; border-spacing: 0; }
+    .comparison-table th, .comparison-table td {
+      padding: 14px 18px; text-align: center; border-bottom: 1px solid #1a1a1a;
+    }
+    .comparison-table thead th { border-bottom: 2px solid #333; }
+    .comparison-table tbody tr { transition: all 0.3s ease; }
+    .comparison-table tbody tr:hover { background: #1a1a1a; }
+
+    .step-node {
+      min-width: 120px; padding: 12px 16px; border-radius: 12px; text-align: center;
+      font-size: 13px; font-weight: 500; position: relative; cursor: pointer;
+      transition: all 0.3s ease;
+    }
+    .step-node:hover { transform: translateY(-3px); }
+
+    .arrow-connector {
+      display: flex; align-items: center; color: #555; font-size: 20px; padding: 0 4px;
+    }
+
+    .shadow-source {
+      position: relative; border: 1px dashed rgba(251,191,36,0.4);
+      background: rgba(251,191,36,0.05); border-radius: 10px; padding: 10px 14px;
+    }
+
+    .lifecycle-phase {
+      flex: 1; padding: 20px; border-radius: 14px; position: relative;
+      border: 1px solid #222; background: #111; transition: all 0.4s ease;
+    }
+    .lifecycle-phase.active { border-color: #06b6d4; background: rgba(6,182,212,0.05); }
+
+    svg text { font-family: 'Inter', sans-serif; }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <!-- ==================== HEADER ==================== -->
+  <header class="sticky top-0 z-50 backdrop-blur-xl bg-bg/80 border-b border-white/5">
+    <div class="max-w-[1800px] mx-auto px-8 py-4 flex items-center justify-between">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
+          Prediction Markets Module
+        </h1>
+        <p class="text-xs text-neutral-500 mt-1 font-mono">Oracle Layer × Platform Layer — Interactive Workflow</p>
+      </div>
+      <div class="text-xs text-neutral-500 font-mono">
+        Oracle Layer × Platform Layer
+      </div>
+    </div>
+  </header>
+
+  <!-- ==================== LIFECYCLE BAR ==================== -->
+  <section class="max-w-[1800px] mx-auto px-8 mt-8 mb-6">
+    <div class="flex items-center gap-2 mb-4">
+      <span class="text-xs font-mono text-neutral-500 uppercase tracking-widest">Lifecycle</span>
+      <div class="flex-1 h-px bg-neutral-800"></div>
+    </div>
+    <div class="flex gap-4" id="lifecycleBar">
+      <div class="lifecycle-phase active cursor-pointer" onclick="setPhase('create')" id="phaseCreate">
+        <div class="flex items-center gap-3 mb-2">
+          <div class="w-8 h-8 rounded-lg bg-cyan-500/20 flex items-center justify-center text-cyan-400 text-sm font-bold">1</div>
+          <span class="font-semibold text-sm">创建 Create</span>
+        </div>
+        <p class="text-xs text-neutral-500 leading-relaxed">定义市场问题、结局选项、结算时间</p>
+      </div>
+      <div class="lifecycle-phase cursor-pointer" onclick="setPhase('trade')" id="phaseTrade">
+        <div class="flex items-center gap-3 mb-2">
+          <div class="w-8 h-8 rounded-lg bg-blue-500/20 flex items-center justify-center text-blue-400 text-sm font-bold">2</div>
+          <span class="font-semibold text-sm">交易 Trade</span>
+        </div>
+        <p class="text-xs text-neutral-500 leading-relaxed">用户买卖 Yes/No 份额，价格反映概率</p>
+      </div>
+      <div class="lifecycle-phase cursor-pointer" onclick="setPhase('settle')" id="phaseSettle">
+        <div class="flex items-center gap-3 mb-2">
+          <div class="w-8 h-8 rounded-lg bg-emerald-500/20 flex items-center justify-center text-emerald-400 text-sm font-bold">3</div>
+          <span class="font-semibold text-sm">结算 Settle</span>
+        </div>
+        <p class="text-xs text-neutral-500 leading-relaxed">预言机裁决结果，赢家获得奖金</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== MAIN: ORACLE LAYER ==================== -->
+  <section class="max-w-[1800px] mx-auto px-8 mb-8">
+    <div class="flex items-center gap-2 mb-5">
+      <span class="text-xs font-mono text-neutral-500 uppercase tracking-widest">Oracle Layer — 真相的搬运工</span>
+      <div class="flex-1 h-px bg-neutral-800"></div>
+    </div>
+    <div class="grid grid-cols-2 gap-6">
+      <!-- Chainlink Card -->
+      <div class="card p-6" id="cardChainlink">
+        <div class="flex items-center justify-between mb-5">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-blue-600/20 flex items-center justify-center">
+              <svg width="20" height="22" viewBox="0 0 20 22" fill="none"><path d="M10 0L0 5.5V16.5L10 22L20 16.5V5.5L10 0Z" fill="#375BD2"/><path d="M10 3L3 7V15L10 19L17 15V7L10 3Z" fill="#fff" fill-opacity="0.9"/></svg>
+            </div>
+            <div>
+              <h3 class="font-bold text-base">Chainlink</h3>
+              <span class="text-xs text-neutral-500 font-mono">聚合模式 · Aggregation Oracle</span>
+            </div>
+          </div>
+          <span class="text-[10px] px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 font-mono border border-blue-500/20">多节点共识</span>
+        </div>
+        <div class="bg-bg rounded-xl p-5 mb-4" style="min-height: 260px;">
+          <svg id="svgChainlink" width="100%" height="260"></svg>
+        </div>
+        <div class="grid grid-cols-3 gap-3 text-center">
+          <div class="bg-bg rounded-lg p-3">
+            <div class="text-lg font-bold text-blue-400" id="clNodeCount">7</div>
+            <div class="text-[10px] text-neutral-500">活跃节点</div>
+          </div>
+          <div class="bg-bg rounded-lg p-3">
+            <div class="text-lg font-bold text-emerald-400">~15s</div>
+            <div class="text-[10px] text-neutral-500">更新频率</div>
+          </div>
+          <div class="bg-bg rounded-lg p-3">
+            <div class="text-lg font-bold text-amber-400" id="clPrice">$98,472</div>
+            <div class="text-[10px] text-neutral-500">聚合价格</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- UMA Card -->
+      <div class="card p-6" id="cardUMA">
+        <div class="flex items-center justify-between mb-5">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-rose-500/20 flex items-center justify-center">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                <circle cx="10" cy="10" r="9" stroke="#f43f5e" stroke-width="2" fill="none"/>
+                <circle cx="10" cy="10" r="4" fill="#f43f5e"/>
+              </svg>
+            </div>
+            <div>
+              <h3 class="font-bold text-base">UMA Optimistic Oracle</h3>
+              <span class="text-xs text-neutral-500 font-mono">乐观模式 · Dispute-Based</span>
+            </div>
+          </div>
+          <span class="text-[10px] px-3 py-1 rounded-full bg-rose-500/10 text-rose-400 font-mono border border-rose-500/20">经济博弈</span>
+        </div>
+        <div class="bg-bg rounded-xl p-5 mb-4" style="min-height: 260px;">
+          <svg id="svgUMA" width="100%" height="260"></svg>
+        </div>
+        <div class="flex items-center gap-3 mb-3">
+          <div class="flex-1">
+            <div class="flex justify-between text-[10px] mb-1">
+              <span class="text-neutral-500">挑战期 Challenge Period</span>
+              <span class="font-mono text-rose-400" id="umaTimer">02:00:00</span>
+            </div>
+            <div class="h-2 bg-neutral-800 rounded-full overflow-hidden">
+              <div class="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-500 transition-all duration-1000" id="umaProgressBar" style="width: 100%"></div>
+            </div>
+          </div>
+          <button class="px-4 py-2 rounded-lg bg-rose-500/20 text-rose-400 text-xs font-bold border border-rose-500/30 hover:bg-rose-500/30 transition-all active:scale-95" id="btnDispute" onclick="triggerDispute()">
+            ⚡ Dispute
+          </button>
+        </div>
+        <div class="text-[10px] text-neutral-600 leading-relaxed" id="umaStatus">
+          提议者已提交答案："Yes" — 等待挑战期结束...
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== MAIN: PLATFORM LAYER ==================== -->
+  <section class="max-w-[1800px] mx-auto px-8 mb-8">
+    <div class="flex items-center gap-2 mb-5">
+      <span class="text-xs font-mono text-neutral-500 uppercase tracking-widest">Platform Layer — 流动性的引擎</span>
+      <div class="flex-1 h-px bg-neutral-800"></div>
+    </div>
+    <div class="grid grid-cols-2 gap-6">
+      <!-- Polymarket Card -->
+      <div class="card p-6" id="cardPolymarket">
+        <div class="flex items-center justify-between mb-5">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-purple-500/20 flex items-center justify-center text-xl">🔮</div>
+            <div>
+              <h3 class="font-bold text-base">Polymarket</h3>
+              <span class="text-xs text-neutral-500 font-mono">Web3 原生 · Polygon + UMA</span>
+            </div>
+          </div>
+          <span class="text-[10px] px-3 py-1 rounded-full bg-purple-500/10 text-purple-400 font-mono border border-purple-500/20">Code is Law</span>
+        </div>
+        <div class="bg-bg rounded-xl p-5 mb-4" style="min-height: 220px;">
+          <svg id="svgPolymarket" width="100%" height="220"></svg>
+        </div>
+        <div class="flex items-center gap-3 mb-3">
+          <div class="flex-1 bg-bg rounded-xl p-4 relative" id="probabilityBox" onmouseenter="showFormula()" onmouseleave="hideFormula()">
+            <div class="flex justify-between items-center mb-2">
+              <span class="text-xs text-neutral-500">当前市场概率</span>
+              <span class="text-[10px] text-neutral-600 font-mono">hover 查看公式 →</span>
+            </div>
+            <div class="flex gap-3">
+              <div class="flex-1 text-center">
+                <div class="text-xl font-bold text-emerald-400" id="pmYesPrice">$0.63</div>
+                <div class="text-[10px] text-emerald-500/60 mt-1">YES · 63%</div>
+              </div>
+              <div class="w-px bg-neutral-800"></div>
+              <div class="flex-1 text-center">
+                <div class="text-xl font-bold text-rose-400" id="pmNoPrice">$0.37</div>
+                <div class="text-[10px] text-rose-500/60 mt-1">NO · 37%</div>
+              </div>
+            </div>
+            <!-- Formula Tooltip -->
+            <div class="tooltip-formula" id="formulaTooltip" style="bottom: 100%; left: 50%; transform: translateX(-50%) translateY(8px); width: 320px;">
+              <div class="text-xs font-semibold text-neutral-300 mb-2">胜率计算逻辑</div>
+              <div class="bg-bg rounded-lg p-3 font-mono text-sm text-center text-cyan-300 mb-2">
+                P = Price<sub>Yes</sub> / (Price<sub>Yes</sub> + Price<sub>No</sub>)
+              </div>
+              <div class="bg-bg rounded-lg p-3 font-mono text-xs text-center text-amber-300">
+                P = 0.63 / (0.63 + 0.37) = <span class="text-emerald-400 font-bold">63%</span>
+              </div>
+              <div class="text-[10px] text-neutral-600 mt-2 text-center">价格即概率 — 市场共识定价</div>
+            </div>
+          </div>
+        </div>
+        <!-- Shadow Data Source: BingX -->
+        <div class="shadow-source">
+          <div class="flex items-center gap-2 mb-1">
+            <span class="text-[10px] text-amber-400 font-bold">👁 影子数据源</span>
+            <span class="text-[10px] text-amber-500/50 font-mono">BingX 盘前交易</span>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-xs text-neutral-500">BingX Pre-Market Price:</span>
+            <span class="text-sm font-bold text-amber-400 font-mono" id="bingxPrice">$0.61</span>
+          </div>
+          <div class="text-[10px] text-neutral-600 mt-1">预言机未结算时，二级市场价格波动 = 另一种形式的"预言机"</div>
+        </div>
+      </div>
+
+      <!-- Kalshi Card -->
+      <div class="card p-6" id="cardKalshi">
+        <div class="flex items-center justify-between mb-5">
+          <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-navy-400/20 flex items-center justify-center text-xl">🏛</div>
+            <div>
+              <h3 class="font-bold text-base">Kalshi</h3>
+              <span class="text-xs text-neutral-500 font-mono">合规传统金融 · CFTC 监管</span>
+            </div>
+          </div>
+          <span class="text-[10px] px-3 py-1 rounded-full bg-blue-500/10 text-blue-400 font-mono border border-blue-500/20">Regulated</span>
+        </div>
+        <div class="bg-bg rounded-xl p-5 mb-4" style="min-height: 220px;">
+          <svg id="svgKalshi" width="100%" height="220"></svg>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="bg-bg rounded-xl p-4 text-center">
+            <div class="text-[10px] text-neutral-500 mb-1">监管机构</div>
+            <div class="text-sm font-bold text-blue-400">CFTC</div>
+            <div class="text-[10px] text-neutral-600">美国商品期货交易委员会</div>
+          </div>
+          <div class="bg-bg rounded-xl p-4 text-center">
+            <div class="text-[10px] text-neutral-500 mb-1">结算方式</div>
+            <div class="text-sm font-bold text-blue-400">官方公告</div>
+            <div class="text-[10px] text-neutral-600">中心化权威直接喂价</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== COMPARISON TABLE ==================== -->
+  <section class="max-w-[1800px] mx-auto px-8 mb-8">
+    <div class="flex items-center gap-2 mb-5">
+      <span class="text-xs font-mono text-neutral-500 uppercase tracking-widest">核心差异对比</span>
+      <div class="flex-1 h-px bg-neutral-800"></div>
+    </div>
+    <div class="card p-6 overflow-x-auto">
+      <table class="comparison-table w-full text-sm">
+        <thead>
+          <tr class="text-neutral-400">
+            <th class="text-left text-xs font-mono uppercase tracking-wider">维度</th>
+            <th><span class="text-blue-400">Chainlink</span></th>
+            <th><span class="text-rose-400">UMA Optimistic</span></th>
+            <th><span class="text-purple-400">Polymarket</span></th>
+            <th><span class="text-blue-400">Kalshi</span></th>
+          </tr>
+        </thead>
+        <tbody class="text-xs">
+          <tr>
+            <td class="text-left text-neutral-500 font-semibold">信任模型</td>
+            <td><span class="px-2 py-1 rounded-md bg-blue-500/10 text-blue-400">节点共识 (多签)</span></td>
+            <td><span class="px-2 py-1 rounded-md bg-rose-500/10 text-rose-400">经济博弈</span></td>
+            <td><span class="px-2 py-1 rounded-md bg-purple-500/10 text-purple-400">Code is Law</span></td>
+            <td><span class="px-2 py-1 rounded-md bg-blue-500/10 text-blue-400">法律监管</span></td>
+          </tr>
+          <tr>
+            <td class="text-left text-neutral-500 font-semibold">适用场景</td>
+            <td>确定性价格、指数</td>
+            <td>复杂事件、现实结果</td>
+            <td>全球热点、政治、Meme</td>
+            <td>经济指标、美国选举</td>
+          </tr>
+          <tr>
+            <td class="text-left text-neutral-500 font-semibold">结算速度</td>
+            <td><span class="text-emerald-400 font-mono">~15s</span> 近实时</td>
+            <td><span class="text-amber-400 font-mono">2-48h</span> 挑战窗口</td>
+            <td>随预言机更新</td>
+            <td>官方公布即结算</td>
+          </tr>
+          <tr>
+            <td class="text-left text-neutral-500 font-semibold">费用逻辑</td>
+            <td>固定 Gas + 预言机费</td>
+            <td>争议时才产生高成本</td>
+            <td>链上手续费 (Gas)</td>
+            <td>平台佣金</td>
+          </tr>
+          <tr>
+            <td class="text-left text-neutral-500 font-semibold">数据来源</td>
+            <td>多 API 聚合</td>
+            <td>人工提议 + 验证</td>
+            <td>UMA 预言机</td>
+            <td>政府/官方公告</td>
+          </tr>
+          <tr>
+            <td class="text-left text-neutral-500 font-semibold">去中心化程度</td>
+            <td>
+              <div class="flex justify-center gap-0.5">
+                <div class="w-3 h-3 rounded-sm bg-blue-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-blue-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-blue-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-blue-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-neutral-700"></div>
+              </div>
+            </td>
+            <td>
+              <div class="flex justify-center gap-0.5">
+                <div class="w-3 h-3 rounded-sm bg-rose-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-rose-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-rose-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-rose-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-rose-500"></div>
+              </div>
+            </td>
+            <td>
+              <div class="flex justify-center gap-0.5">
+                <div class="w-3 h-3 rounded-sm bg-purple-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-purple-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-purple-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-purple-500"></div>
+                <div class="w-3 h-3 rounded-sm bg-neutral-700"></div>
+              </div>
+            </td>
+            <td>
+              <div class="flex justify-center gap-0.5">
+                <div class="w-3 h-3 rounded-sm bg-blue-400"></div>
+                <div class="w-3 h-3 rounded-sm bg-neutral-700"></div>
+                <div class="w-3 h-3 rounded-sm bg-neutral-700"></div>
+                <div class="w-3 h-3 rounded-sm bg-neutral-700"></div>
+                <div class="w-3 h-3 rounded-sm bg-neutral-700"></div>
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ==================== FOOTER ==================== -->
+  <footer class="max-w-[1800px] mx-auto px-8 py-8 border-t border-neutral-800/50">
+    <div class="flex items-center justify-between text-[10px] text-neutral-600">
+      <span>Prediction Markets Interactive Module · 加密演化树</span>
+      <span class="font-mono">Built with D3.js + Tailwind · 2026</span>
+    </div>
+  </footer>
+
+  <!-- ==================== JAVASCRIPT ==================== -->
+  <script>
+  // ==================== STATE ====================
+  let currentPhase = 'create';
+  let umaDisputed = false;
+  let umaTimeLeft = 7200;
+  let umaTimerInterval = null;
+
+  // ==================== LIFECYCLE PHASE ====================
+  function setPhase(phase) {
+    currentPhase = phase;
+    ['create','trade','settle'].forEach(p => {
+      const el = document.getElementById('phase' + p.charAt(0).toUpperCase() + p.slice(1));
+      el.classList.toggle('active', p === phase);
+    });
+  }
+
+  // ==================== FORMULA TOOLTIP ====================
+  function showFormula() {
+    document.getElementById('formulaTooltip').classList.add('visible');
+  }
+  function hideFormula() {
+    document.getElementById('formulaTooltip').classList.remove('visible');
+  }
+
+  // ==================== UMA DISPUTE ====================
+  function triggerDispute() {
+    if (umaDisputed) return;
+    umaDisputed = true;
+
+    const card = document.getElementById('cardUMA');
+    card.classList.add('animate-shake');
+    setTimeout(() => card.classList.remove('animate-shake'), 600);
+
+    const btn = document.getElementById('btnDispute');
+    btn.textContent = '🔥 Disputed!';
+    btn.classList.remove('bg-rose-500/20', 'text-rose-400', 'border-rose-500/30');
+    btn.classList.add('bg-amber-500/20', 'text-amber-400', 'border-amber-500/30');
+
+    document.getElementById('umaStatus').innerHTML =
+      '<span class="text-amber-400 font-semibold">⚠ 争议已发起！</span> 进入 DVM 投票仲裁阶段... UMA 代币持有者正在投票';
+
+    drawUMADisputeState();
+
+    // Ripple effect on SVG
+    const svg = d3.select('#svgUMA');
+    svg.append('circle')
+      .attr('cx', 350).attr('cy', 130).attr('r', 10)
+      .attr('fill', 'none').attr('stroke', '#f59e0b').attr('stroke-width', 2)
+      .transition().duration(1000)
+      .attr('r', 80).attr('stroke-opacity', 0).remove();
+  }
+
+  // ==================== UMA TIMER ====================
+  function startUMATimer() {
+    umaTimerInterval = setInterval(() => {
+      if (umaDisputed) return;
+      umaTimeLeft = Math.max(0, umaTimeLeft - 1);
+      const h = String(Math.floor(umaTimeLeft / 3600)).padStart(2, '0');
+      const m = String(Math.floor((umaTimeLeft % 3600) / 60)).padStart(2, '0');
+      const s = String(umaTimeLeft % 60).padStart(2, '0');
+      document.getElementById('umaTimer').textContent = `${h}:${m}:${s}`;
+      document.getElementById('umaProgressBar').style.width = `${(umaTimeLeft / 7200) * 100}%`;
+    }, 1000);
+  }
+
+  // ==================== BingX PRICE SIMULATION ====================
+  function simulateBingXPrice() {
+    setInterval(() => {
+      const base = 0.61;
+      const delta = (Math.random() - 0.5) * 0.04;
+      document.getElementById('bingxPrice').textContent = `$${(base + delta).toFixed(2)}`;
+    }, 3000);
+  }
+
+  // ==================== Chainlink PRICE SIMULATION ====================
+  function simulateChainlinkPrice() {
+    setInterval(() => {
+      const base = 98472;
+      const delta = Math.floor((Math.random() - 0.5) * 600);
+      document.getElementById('clPrice').textContent = `$${(base + delta).toLocaleString()}`;
+    }, 2000);
+  }
+
+  // ==================== D3 VISUALIZATIONS ====================
+
+  // --- CHAINLINK SVG ---
+  function drawChainlink() {
+    const svg = d3.select('#svgChainlink');
+    const w = svg.node().getBoundingClientRect().width;
+    const h = 260;
+    svg.attr('viewBox', `0 0 ${w} ${h}`);
+
+    const nodes = [
+      { id: 'api1', label: 'CoinGecko', x: 50, y: 40, type: 'api' },
+      { id: 'api2', label: 'CoinMarketCap', x: 50, y: 100, type: 'api' },
+      { id: 'api3', label: 'CryptoCompare', x: 50, y: 160, type: 'api' },
+      { id: 'api4', label: 'Binance API', x: 50, y: 220, type: 'api' },
+      { id: 'n1', label: 'Node 1', x: 210, y: 40, type: 'node' },
+      { id: 'n2', label: 'Node 2', x: 210, y: 90, type: 'node' },
+      { id: 'n3', label: 'Node 3', x: 210, y: 140, type: 'node' },
+      { id: 'n4', label: 'Node 4', x: 210, y: 190, type: 'node' },
+      { id: 'n5', label: 'Node 5', x: 210, y: 240, type: 'node' },
+      { id: 'agg', label: '链上聚合', x: 370, y: 130, type: 'agg' },
+      { id: 'out', label: '合约写入', x: 520, y: 130, type: 'output' },
+    ];
+
+    const links = [
+      { source: 'api1', target: 'n1' }, { source: 'api1', target: 'n2' },
+      { source: 'api2', target: 'n2' }, { source: 'api2', target: 'n3' },
+      { source: 'api3', target: 'n3' }, { source: 'api3', target: 'n4' },
+      { source: 'api4', target: 'n4' }, { source: 'api4', target: 'n5' },
+      { source: 'n1', target: 'agg' }, { source: 'n2', target: 'agg' },
+      { source: 'n3', target: 'agg' }, { source: 'n4', target: 'agg' },
+      { source: 'n5', target: 'agg' },
+      { source: 'agg', target: 'out' },
+    ];
+
+    const nodeMap = {};
+    nodes.forEach(n => nodeMap[n.id] = n);
+
+    // Draw links
+    svg.selectAll('.cl-link')
+      .data(links).enter()
+      .append('line')
+      .attr('class', 'flow-line oracle-line-navy')
+      .attr('x1', d => nodeMap[d.source].x + 30)
+      .attr('y1', d => nodeMap[d.source].y)
+      .attr('x2', d => nodeMap[d.target].x - 15)
+      .attr('y2', d => nodeMap[d.target].y)
+      .attr('stroke', '#3b82f6')
+      .attr('stroke-width', 1.5)
+      .attr('stroke-opacity', 0.5);
+
+    // Draw nodes
+    const nodeG = svg.selectAll('.cl-node')
+      .data(nodes).enter()
+      .append('g')
+      .attr('transform', d => `translate(${d.x}, ${d.y})`);
+
+    nodeG.each(function(d) {
+      const g = d3.select(this);
+      if (d.type === 'api') {
+        g.append('rect').attr('x', -30).attr('y', -14).attr('width', 100).attr('height', 28)
+          .attr('rx', 6).attr('fill', '#1a1a2e').attr('stroke', '#2a2a4a').attr('stroke-width', 1);
+        g.append('text').attr('x', 20).attr('dy', 4).attr('text-anchor', 'middle')
+          .attr('fill', '#8b8ba7').attr('font-size', 10).text(d.label);
+      } else if (d.type === 'node') {
+        g.append('circle').attr('r', 16).attr('fill', '#1e3a5f').attr('stroke', '#3b82f6').attr('stroke-width', 1.5);
+        // Pulse ring
+        g.append('circle').attr('r', 16).attr('fill', 'none').attr('stroke', '#3b82f6')
+          .attr('stroke-width', 1).style('animation', `pulse-ring ${2 + Math.random()}s infinite`);
+        g.append('text').attr('dy', 3.5).attr('text-anchor', 'middle')
+          .attr('fill', '#93c5fd').attr('font-size', 8).attr('font-weight', 600).text(d.label.replace('Node ', 'N'));
+      } else if (d.type === 'agg') {
+        g.append('rect').attr('x', -36).attr('y', -22).attr('width', 72).attr('height', 44)
+          .attr('rx', 10).attr('fill', '#1e3a5f').attr('stroke', '#3b82f6').attr('stroke-width', 2);
+        g.append('text').attr('dy', 4).attr('text-anchor', 'middle')
+          .attr('fill', '#60a5fa').attr('font-size', 11).attr('font-weight', 700).text('聚合');
+        g.append('text').attr('dy', -10).attr('text-anchor', 'middle')
+          .attr('fill', '#93c5fd').attr('font-size', 8).text('Median');
+      } else {
+        g.append('rect').attr('x', -36).attr('y', -22).attr('width', 72).attr('height', 44)
+          .attr('rx', 10).attr('fill', '#0c2d1a').attr('stroke', '#10b981').attr('stroke-width', 2);
+        g.append('text').attr('dy', 4).attr('text-anchor', 'middle')
+          .attr('fill', '#34d399').attr('font-size', 11).attr('font-weight', 700).text('写入');
+        g.append('text').attr('dy', -10).attr('text-anchor', 'middle')
+          .attr('fill', '#6ee7b7').attr('font-size', 8).text('On-Chain');
+      }
+    });
+
+    // Animated data particles along links
+    function animateParticles() {
+      links.forEach((link, i) => {
+        setTimeout(() => {
+          const src = nodeMap[link.source];
+          const tgt = nodeMap[link.target];
+          svg.append('circle')
+            .attr('cx', src.x + 30).attr('cy', src.y).attr('r', 3)
+            .attr('fill', '#60a5fa').attr('opacity', 0.8)
+            .transition().duration(800 + Math.random() * 400).ease(d3.easeLinear)
+            .attr('cx', tgt.x - 15).attr('cy', tgt.y)
+            .attr('opacity', 0).remove();
+        }, i * 120);
+      });
+    }
+    animateParticles();
+    setInterval(animateParticles, 3000);
+  }
+
+  // --- UMA SVG ---
+  function drawUMA() {
+    const svg = d3.select('#svgUMA');
+    const w = svg.node().getBoundingClientRect().width;
+    const h = 260;
+    svg.attr('viewBox', `0 0 ${w} ${h}`);
+
+    const steps = [
+      { id: 'propose', label: '提议者', sub: 'Proposer', x: 60, y: 80, color: '#f43f5e', bg: '#2d1a1e' },
+      { id: 'submit', label: '提交答案', sub: 'Submit', x: 190, y: 80, color: '#f59e0b', bg: '#2d2a1a' },
+      { id: 'challenge', label: '挑战期', sub: 'Challenge', x: 320, y: 80, color: '#f43f5e', bg: '#2d1a1e' },
+      { id: 'settle', label: '结算生效', sub: 'Settle', x: 470, y: 80, color: '#10b981', bg: '#0c2d1a' },
+    ];
+
+    const disputePath = [
+      { id: 'dispute', label: '争议发起', sub: 'Dispute!', x: 320, y: 190, color: '#f59e0b', bg: '#2d2a1a' },
+      { id: 'dvm', label: 'DVM 投票', sub: 'Vote', x: 470, y: 190, color: '#8b5cf6', bg: '#1e1a2d' },
+    ];
+
+    // Main flow arrows
+    for (let i = 0; i < steps.length - 1; i++) {
+      svg.append('line')
+        .attr('class', 'flow-line oracle-line-cyan')
+        .attr('x1', steps[i].x + 45).attr('y1', steps[i].y)
+        .attr('x2', steps[i+1].x - 45).attr('y2', steps[i+1].y)
+        .attr('stroke', '#f43f5e').attr('stroke-width', 1.5).attr('stroke-opacity', 0.6);
+    }
+
+    // Dispute branch arrow (down)
+    svg.append('line')
+      .attr('class', 'flow-line oracle-line-cyan')
+      .attr('x1', steps[2].x).attr('y1', steps[2].y + 26)
+      .attr('x2', disputePath[0].x).attr('y2', disputePath[0].y - 26)
+      .attr('stroke', '#f59e0b').attr('stroke-width', 1.5).attr('stroke-opacity', 0.4)
+      .attr('id', 'disputeArrowDown');
+
+    // Dispute flow arrow
+    svg.append('line')
+      .attr('class', 'flow-line oracle-line-cyan')
+      .attr('x1', disputePath[0].x + 45).attr('y1', disputePath[0].y)
+      .attr('x2', disputePath[1].x - 45).attr('y2', disputePath[1].y)
+      .attr('stroke', '#8b5cf6').attr('stroke-width', 1.5).attr('stroke-opacity', 0.4)
+      .attr('id', 'disputeArrowRight');
+
+    // DVM -> Settle arrow
+    svg.append('line')
+      .attr('class', 'flow-line oracle-line-cyan')
+      .attr('x1', disputePath[1].x).attr('y1', disputePath[1].y - 26)
+      .attr('x2', steps[3].x).attr('y2', steps[3].y + 26)
+      .attr('stroke', '#8b5cf6').attr('stroke-width', 1.5).attr('stroke-opacity', 0.4)
+      .attr('id', 'disputeArrowUp');
+
+    // Step nodes
+    const stepG = svg.selectAll('.uma-step')
+      .data(steps).enter()
+      .append('g').attr('transform', d => `translate(${d.x}, ${d.y})`);
+
+    stepG.append('rect').attr('x', -42).attr('y', -24).attr('width', 84).attr('height', 48)
+      .attr('rx', 12).attr('fill', d => d.bg).attr('stroke', d => d.color).attr('stroke-width', 1.5);
+    stepG.append('text').attr('dy', -3).attr('text-anchor', 'middle')
+      .attr('fill', d => d.color).attr('font-size', 11).attr('font-weight', 700).text(d => d.label);
+    stepG.append('text').attr('dy', 12).attr('text-anchor', 'middle')
+      .attr('fill', '#777').attr('font-size', 8).text(d => d.sub);
+
+    // Dispute path nodes (dimmed initially)
+    const dispG = svg.selectAll('.uma-disp')
+      .data(disputePath).enter()
+      .append('g').attr('class', 'dispute-node')
+      .attr('transform', d => `translate(${d.x}, ${d.y})`)
+      .attr('opacity', 0.3);
+
+    dispG.append('rect').attr('x', -42).attr('y', -24).attr('width', 84).attr('height', 48)
+      .attr('rx', 12).attr('fill', d => d.bg).attr('stroke', d => d.color).attr('stroke-width', 1.5)
+      .attr('stroke-dasharray', '4,3');
+    dispG.append('text').attr('dy', -3).attr('text-anchor', 'middle')
+      .attr('fill', d => d.color).attr('font-size', 11).attr('font-weight', 700).text(d => d.label);
+    dispG.append('text').attr('dy', 12).attr('text-anchor', 'middle')
+      .attr('fill', '#777').attr('font-size', 8).text(d => d.sub);
+
+    // Labels
+    svg.append('text').attr('x', 320).attr('y', 30).attr('text-anchor', 'middle')
+      .attr('fill', '#555').attr('font-size', 9).text('无人挑战 → 答案自动生效');
+    svg.append('text').attr('x', 320).attr('y', 245).attr('text-anchor', 'middle')
+      .attr('fill', '#555').attr('font-size', 9).attr('class', 'dispute-label').attr('opacity', 0.3)
+      .text('有人挑战 → DVM 代币持有者投票仲裁');
+
+    // Animate flow particles on main path
+    function animateUMAFlow() {
+      for (let i = 0; i < steps.length - 1; i++) {
+        setTimeout(() => {
+          svg.append('circle')
+            .attr('cx', steps[i].x + 45).attr('cy', steps[i].y).attr('r', 3)
+            .attr('fill', '#f43f5e').attr('opacity', 0.8)
+            .transition().duration(600).ease(d3.easeLinear)
+            .attr('cx', steps[i+1].x - 45).attr('cy', steps[i+1].y)
+            .attr('opacity', 0).remove();
+        }, i * 500);
+      }
+    }
+    animateUMAFlow();
+    setInterval(animateUMAFlow, 3500);
+  }
+
+  function drawUMADisputeState() {
+    const svg = d3.select('#svgUMA');
+    svg.selectAll('.dispute-node').transition().duration(500).attr('opacity', 1);
+    svg.select('.dispute-label').transition().duration(500).attr('opacity', 1);
+    svg.select('#disputeArrowDown').transition().duration(500).attr('stroke-opacity', 0.8);
+    svg.select('#disputeArrowRight').transition().duration(500).attr('stroke-opacity', 0.8);
+    svg.select('#disputeArrowUp').transition().duration(500).attr('stroke-opacity', 0.8);
+
+    // Animate dispute path particles
+    function animateDisputeFlow() {
+      const path = [
+        { x: 320, y: 106 },
+        { x: 320, y: 164 },
+      ];
+      svg.append('circle')
+        .attr('cx', path[0].x).attr('cy', path[0].y).attr('r', 3)
+        .attr('fill', '#f59e0b').attr('opacity', 0.9)
+        .transition().duration(500).ease(d3.easeLinear)
+        .attr('cy', path[1].y)
+        .transition().duration(500)
+        .attr('cx', 425).attr('cy', 190)
+        .transition().duration(500)
+        .attr('cx', 470).attr('cy', 164)
+        .attr('opacity', 0).remove();
+    }
+    animateDisputeFlow();
+    setInterval(animateDisputeFlow, 2500);
+  }
+
+  // --- POLYMARKET SVG ---
+  function drawPolymarket() {
+    const svg = d3.select('#svgPolymarket');
+    const w = svg.node().getBoundingClientRect().width;
+    const h = 220;
+    svg.attr('viewBox', `0 0 ${w} ${h}`);
+
+    const steps = [
+      { label: '🦊 钱包', sub: 'MetaMask', x: 55, y: 65, color: '#a855f7', bg: '#1e1a2d' },
+      { label: '💰 USDC', sub: 'Deposit', x: 170, y: 65, color: '#06b6d4', bg: '#0a1e2d' },
+      { label: '📋 CLOB', sub: '订单簿', x: 285, y: 65, color: '#a855f7', bg: '#1e1a2d' },
+      { label: '🔮 UMA', sub: '预言机裁决', x: 400, y: 65, color: '#f43f5e', bg: '#2d1a1e' },
+      { label: '🏆 赢家', sub: 'Payout', x: 520, y: 65, color: '#10b981', bg: '#0c2d1a' },
+    ];
+
+    // Polygon chain label
+    svg.append('rect').attr('x', 10).attr('y', 145).attr('width', w - 20).attr('height', 50)
+      .attr('rx', 10).attr('fill', '#0f0a1e').attr('stroke', '#8b5cf620').attr('stroke-width', 1);
+    svg.append('text').attr('x', w / 2).attr('y', 170).attr('text-anchor', 'middle')
+      .attr('fill', '#8b5cf6').attr('font-size', 10).attr('font-weight', 600).text('Polygon Network');
+    svg.append('text').attr('x', w / 2).attr('y', 185).attr('text-anchor', 'middle')
+      .attr('fill', '#555').attr('font-size', 8).text('所有交易在链上确认 · Gas Fee ≈ $0.01');
+
+    // Arrows
+    for (let i = 0; i < steps.length - 1; i++) {
+      svg.append('line')
+        .attr('class', 'flow-line oracle-line-cyan')
+        .attr('x1', steps[i].x + 48).attr('y1', steps[i].y)
+        .attr('x2', steps[i+1].x - 48).attr('y2', steps[i+1].y)
+        .attr('stroke', '#a855f7').attr('stroke-width', 1.5).attr('stroke-opacity', 0.5);
+    }
+
+    // Nodes
+    const nodeG = svg.selectAll('.pm-node').data(steps).enter()
+      .append('g').attr('transform', d => `translate(${d.x}, ${d.y})`);
+
+    nodeG.append('rect').attr('x', -44).attr('y', -28).attr('width', 88).attr('height', 56)
+      .attr('rx', 14).attr('fill', d => d.bg).attr('stroke', d => d.color).attr('stroke-width', 1.5);
+    nodeG.append('text').attr('dy', -4).attr('text-anchor', 'middle')
+      .attr('fill', '#e5e5e5').attr('font-size', 12).text(d => d.label);
+    nodeG.append('text').attr('dy', 14).attr('text-anchor', 'middle')
+      .attr('fill', '#777').attr('font-size', 9).text(d => d.sub);
+
+    // Animated particles
+    function animatePMFlow() {
+      for (let i = 0; i < steps.length - 1; i++) {
+        setTimeout(() => {
+          svg.append('circle')
+            .attr('cx', steps[i].x + 48).attr('cy', steps[i].y).attr('r', 3)
+            .attr('fill', '#a855f7').attr('opacity', 0.8)
+            .transition().duration(600).ease(d3.easeLinear)
+            .attr('cx', steps[i+1].x - 48).attr('cy', steps[i+1].y)
+            .attr('opacity', 0).remove();
+        }, i * 400);
+      }
+    }
+    animatePMFlow();
+    setInterval(animatePMFlow, 3000);
+  }
+
+  // --- KALSHI SVG ---
+  function drawKalshi() {
+    const svg = d3.select('#svgKalshi');
+    const w = svg.node().getBoundingClientRect().width;
+    const h = 220;
+    svg.attr('viewBox', `0 0 ${w} ${h}`);
+
+    const steps = [
+      { label: '🪪 实名', sub: 'KYC认证', x: 55, y: 65, color: '#3b82f6', bg: '#0f1e3a' },
+      { label: '💵 法币', sub: 'USD入金', x: 170, y: 65, color: '#3b82f6', bg: '#0f1e3a' },
+      { label: '🏛 清算所', sub: 'Clearinghouse', x: 295, y: 65, color: '#2563eb', bg: '#0f1e3a' },
+      { label: '📰 官方', sub: '政府公告', x: 420, y: 65, color: '#f59e0b', bg: '#2d2a1a' },
+      { label: '💰 结算', sub: 'Settlement', x: 530, y: 65, color: '#10b981', bg: '#0c2d1a' },
+    ];
+
+    // CFTC bar
+    svg.append('rect').attr('x', 10).attr('y', 145).attr('width', w - 20).attr('height', 50)
+      .attr('rx', 10).attr('fill', '#0a0f1e').attr('stroke', '#3b82f620').attr('stroke-width', 1);
+    svg.append('text').attr('x', w / 2).attr('y', 170).attr('text-anchor', 'middle')
+      .attr('fill', '#3b82f6').attr('font-size', 10).attr('font-weight', 600).text('CFTC Regulated · 美国商品期货交易委员会');
+    svg.append('text').attr('x', w / 2).attr('y', 185).attr('text-anchor', 'middle')
+      .attr('fill', '#555').attr('font-size', 8).text('中心化清算 · 法币出入金 · 银行级安全');
+
+    // Arrows
+    for (let i = 0; i < steps.length - 1; i++) {
+      svg.append('line')
+        .attr('class', 'flow-line oracle-line-navy')
+        .attr('x1', steps[i].x + 48).attr('y1', steps[i].y)
+        .attr('x2', steps[i+1].x - 48).attr('y2', steps[i+1].y)
+        .attr('stroke', '#3b82f6').attr('stroke-width', 1.5).attr('stroke-opacity', 0.5);
+    }
+
+    // Nodes
+    const nodeG = svg.selectAll('.kl-node').data(steps).enter()
+      .append('g').attr('transform', d => `translate(${d.x}, ${d.y})`);
+
+    nodeG.append('rect').attr('x', -44).attr('y', -28).attr('width', 88).attr('height', 56)
+      .attr('rx', 14).attr('fill', d => d.bg).attr('stroke', d => d.color).attr('stroke-width', 1.5);
+    nodeG.append('text').attr('dy', -4).attr('text-anchor', 'middle')
+      .attr('fill', '#e5e5e5').attr('font-size', 12).text(d => d.label);
+    nodeG.append('text').attr('dy', 14).attr('text-anchor', 'middle')
+      .attr('fill', '#777').attr('font-size', 9).text(d => d.sub);
+
+    // Animated particles
+    function animateKLFlow() {
+      for (let i = 0; i < steps.length - 1; i++) {
+        setTimeout(() => {
+          svg.append('circle')
+            .attr('cx', steps[i].x + 48).attr('cy', steps[i].y).attr('r', 3)
+            .attr('fill', '#3b82f6').attr('opacity', 0.8)
+            .transition().duration(600).ease(d3.easeLinear)
+            .attr('cx', steps[i+1].x - 48).attr('cy', steps[i+1].y)
+            .attr('opacity', 0).remove();
+        }, i * 400);
+      }
+    }
+    animateKLFlow();
+    setInterval(animateKLFlow, 3500);
+  }
+
+  // ==================== INIT ====================
+  function init() {
+    drawChainlink();
+    drawUMA();
+    drawPolymarket();
+    drawKalshi();
+    startUMATimer();
+    simulateBingXPrice();
+    simulateChainlinkPrice();
+
+    // Entrance animations
+    document.querySelectorAll('.card').forEach((el, i) => {
+      el.style.animationDelay = `${i * 0.15}s`;
+      el.classList.add('fade-in-up');
+    });
+  }
+
+  window.addEventListener('DOMContentLoaded', init);
+  window.addEventListener('resize', () => {
+    d3.select('#svgChainlink').selectAll('*').remove();
+    d3.select('#svgUMA').selectAll('*').remove();
+    d3.select('#svgPolymarket').selectAll('*').remove();
+    d3.select('#svgKalshi').selectAll('*').remove();
+    drawChainlink();
+    drawUMA();
+    drawPolymarket();
+    drawKalshi();
+    if (umaDisputed) drawUMADisputeState();
+  });
+  </script>
+</body>
+</html>
